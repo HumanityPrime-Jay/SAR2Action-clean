@@ -8,9 +8,9 @@
 
 **Radar tells us how much farmland a typhoon hit and roughly what it cost. Then we tell farmers what relief they can apply for.**
 
-[Live site](https://sar2action-cd27vrua4a-de.a.run.app) · [Architecture](#1-the-problem-and-how-it-works) · [Home](#2-home) · [Damage map and field compare](#3-damage-map-and-field-compare) · [Relief assistant](#4-relief-assistant) · [Run it](#run-it-locally)
+[Live site](https://sar2action-cd27vrua4a-de.a.run.app) · [Architecture](#1-the-problem-and-how-it-works) · [Home](#2-home) · [Radar screening and field compare](#3-radar-screening-and-field-compare) · [Relief assistant](#4-relief-assistant) · [Run it](#run-it-locally)
 
-<img src="docs/readme-assets/03-damage-map.en.png" alt="Damage map: NISAR radar over Taixi, Yunlin, candidate fields, and the county-wide damage area and loss estimate" width="100%" />
+<img src="docs/readme-assets/03-damage-map.en.png" alt="Radar screening: NISAR radar over Taixi, Yunlin, candidate fields, and the county-wide damage area and loss estimate" width="100%" />
 
 https://github.com/user-attachments/assets/4e9cb46c-01b4-4c88-bd6a-26e1a823701e
 
@@ -29,7 +29,7 @@ Team: **SARAPHIM** &nbsp;·&nbsp; Members: Shao-Chieh Tseng · Hong-Cheng Chen �
 
 **After a typhoon, township staff check crop damage field by field, which takes a lot of people and time. Farmers who want relief have to dig the rules out of notices, regulations and tables, and it's a lot to sort through.**
 
-SAR2Action handles both. NASA NISAR and Sentinel-1 radar give a county-wide estimate of damaged area and loss, so officers know where to look first. The relief rules are turned into Q&A and an estimate, so farmers know what they can apply for, what to bring and when it closes.
+SAR2Action handles both. NASA NISAR and Sentinel-1 radar give a county-wide estimate of damaged area and loss, so officers know where to look first. The relief rules are turned into Q&A, so farmers know what they can apply for, what to bring and when it closes.
 
 <img src="docs/readme-assets/architecture.en.svg" alt="SAR2Action architecture: data sources, per-field math, FastAPI backend, four screens, and the two users, farmers and agriculture officers" width="100%" />
 
@@ -37,7 +37,7 @@ SAR2Action handles both. NASA NISAR and Sentinel-1 radar give a county-wide esti
 | :--- | :--- |
 | Data | NASA/ISRO NISAR L2 GCOV, Sentinel-1 RTC, Taiwan's land-use survey (71,514 farm parcels in Yunlin), the Ministry of Agriculture (MOA) damage report, the disaster relief regulations, NLSC township borders |
 | Math | Radar change on each field before vs after the typhoon, minus what a normal 12 days on the same orbit looks like, times farmland area and Taiwan's loss per hectare. Formulas only, no trained model |
-| Backend | FastAPI: relief estimate (recomputed on the server), rule lookup (fixed rules), Gemini for chat and translation, Google sign-in |
+| Backend | FastAPI: relief items and announcements, rule lookup (fixed rules), Gemini for chat and translation, Google sign-in |
 | Frontend | React + Vite + MapLibre, Chinese and English |
 | Hosting | Google Cloud Run, Cloud SQL, Secret Manager |
 
@@ -47,19 +47,19 @@ SAR2Action handles both. NASA NISAR and Sentinel-1 radar give a county-wide esti
 
 <img src="docs/readme-assets/01-home.en.png" alt="Home: a 3D globe marking Taixi, Yunlin, with typhoon clouds and rainfall layers" width="100%" />
 
-A 3D globe marks where the event happened. You can turn on the VIIRS cloud image and IMERG rainfall from the day of the typhoon. The three buttons at the bottom go to the damage map, field compare and the relief assistant.
+A 3D globe marks where the event happened. You can turn on the VIIRS cloud image and IMERG rainfall from the day of the typhoon. The three buttons at the bottom go to radar screening, field compare and the relief assistant.
 
 ---
 
-## 3. Damage map and field compare
+## 3. Radar screening and field compare
 
-### Pick an event
+### Pick a county
 
-<img src="docs/readme-assets/02-event-picker.en.png" alt="Pick a region and a disaster event; farmers can add their crop and land number" width="100%" />
+<img src="docs/readme-assets/02-event-picker.en.png" alt="Pre-typhoon flights: pick a region, then a county and its disaster event" width="100%" />
 
-Pick a region and a disaster event. Farmers can tick "I am a farmer" and add their crop and land number. If you're signed in, it's remembered next time.
+The first time you open pre-typhoon flights, it asks which county you want to look at: pick a region, then a county and its disaster event. The choice is kept in your browser, and radar screening, post-typhoon flights, field compare and the relief assistant all use the same county, so you don't pick it again next time. To switch, press Change county next to the title.
 
-### Damage map
+### Radar screening
 
 The panel on the right sums up the typhoon in two sentences:
 
@@ -82,13 +82,14 @@ Click a candidate field to see NISAR before and after. Drag the slider: 10/14 (b
 
 ## 4. Relief assistant
 
-<img src="docs/readme-assets/05-assistant.en.png" alt="Relief assistant: answers whether you can apply, with sources, and a relief estimate on the right" width="100%" />
+<img src="docs/readme-assets/05-assistant.en.png" alt="Relief assistant: answers whether you can apply, with sources; on the right, the farmer's crop, land number and the current relief announcements" width="100%" />
 
 - **Ask**: "Can I apply for relief?", "What documents do I need?", "When is the deadline?". Every answer points to its source: the radar check, the MOA loss report or the regulation itself.
-- **Estimate**: the right panel matches your crop to its relief item and rate (garlic is Vegetables (6), NT$95,000 per hectare), works out a ceiling and warns you about the deadline. The server recomputes the amount from the current regulation, so the page can't change it.
+- **Relief announcements**: the right panel lists the current announcements: application window, whether it has closed, the items covered and a link to the original notice. It also says whether your crop is covered (garlic is Vegetables (6), covered). The assistant gives no money figures; the township office sets the amount after its inspection.
+- **I am a farmer**: at the top of the right panel, tick "I am a farmer", add your crop and land number and press Apply; the announcement check and the answers use them. If you're signed in, they're remembered next time.
 - **Two views**: switch between Farmer and Authority at the top. Each gets the answer it needs.
-- **What the AI does**: Gemini handles the conversation and English translation. Looking up the rules and calculating money are fixed rules, not left to the model.
-- **Sign in**: with Google, it saves your crop, your questions and any estimate you save.
+- **What the AI does**: Gemini handles the conversation and English translation. Looking up the rules is done by fixed rules, not left to the model.
+- **Sign in**: with Google, it saves your crop and your questions.
 
 The relief item names come straight from the regulation's table, so they stay in Chinese.
 

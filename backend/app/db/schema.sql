@@ -65,3 +65,16 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at  timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
+
+-- Drone launch points an authority confirmed on site. Shared by every officer of the area and kept across
+-- typhoons: the next flight list prefers a confirmed point over the system's suggestion. Kept if the officer leaves.
+CREATE TABLE IF NOT EXISTS launch_sites (
+  id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  area          text NOT NULL,                     -- township key, e.g. taixi
+  lon           double precision NOT NULL CHECK (lon BETWEEN -180 AND 180),
+  lat           double precision NOT NULL CHECK (lat BETWEEN -90 AND 90),
+  note          text,                              -- e.g. 路邊空地，可停一台車
+  confirmed_by  uuid REFERENCES users (id) ON DELETE SET NULL,
+  confirmed_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS launch_sites_area ON launch_sites (area);

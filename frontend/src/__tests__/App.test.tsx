@@ -19,16 +19,46 @@ class ResizeObserverStub {
   disconnect() {}
 }
 
-/** Open the damage map and choose 中部 → 薔琵颱風. */
+/** On 颱風前航拍, choose 中部 → 雲林縣 (its one event, 薔琵颱風, is taken). */
+function pickChampi() {
+  fireEvent.click(screen.getByRole('button', { name: '颱風前航拍' }));
+  const pre = screen.getByRole('region', { name: '颱風前航拍' });
+  fireEvent.change(within(pre).getByRole('combobox', { name: /地區/ }), { target: { value: 'central' } });
+  fireEvent.change(within(pre).getByRole('combobox', { name: /縣市/ }), { target: { value: '雲林縣' } });
+  fireEvent.click(within(pre).getByRole('button', { name: /進入颱風前航拍/ }));
+  return pre;
+}
+
+/** In 補助助手, say I am a farmer growing garlic. */
+function farmGarlic() {
+  asFarmer();
+  fireEvent.click(screen.getByRole('button', { name: '補助助手' }));
+  const assist = screen.getByRole('region', { name: '補助助手' });
+  fireEvent.click(within(assist).getByRole('checkbox', { name: /我是農民/ }));
+  fireEvent.change(within(assist).getByRole('combobox', { name: /這塊田種的作物/ }), { target: { value: 'garlic' } });
+  fireEvent.click(within(assist).getByRole('button', { name: '套用' }));
+  return assist;
+}
+
+/** 我是農民 is only in the farmer view. */
+function asFarmer() {
+  const sw = screen.getByRole('switch', { name: '農政專業模式' });
+  if (sw.getAttribute('aria-checked') === 'true') fireEvent.click(sw);
+}
+
+/** A registered farmer sees only 首頁 and 補助助手; switch the top bar to 農政 to reach the other screens. */
+function asAuthority() {
+  const sw = screen.getByRole('switch', { name: '農政專業模式' });
+  if (sw.getAttribute('aria-checked') === 'false') fireEvent.click(sw);
+}
+
+/** Pick Champi, register garlic, then open the damage map as the authority. */
 function openChampiMap() {
-  fireEvent.click(screen.getByRole('button', { name: '受災地圖' }));
-  const map = screen.getByRole('region', { name: '受災地圖' });
-  fireEvent.change(within(map).getByRole('combobox', { name: /地區/ }), { target: { value: 'central' } });
-  fireEvent.change(within(map).getByRole('combobox', { name: /災害事件/ }), { target: { value: 'champi-2026-yunlin' } });
-  fireEvent.click(within(map).getByRole('checkbox', { name: /我是農民/ }));
-  fireEvent.change(within(map).getByRole('combobox', { name: /這塊田種的作物/ }), { target: { value: 'garlic' } });
-  fireEvent.click(within(map).getByRole('button', { name: /進入受災地圖/ }));
-  return map;
+  pickChampi();
+  farmGarlic();
+  asAuthority();
+  fireEvent.click(screen.getByRole('button', { name: '雷達初篩' }));
+  return screen.getByRole('region', { name: '雷達初篩' });
 }
 
 const ARTICLE_12 = '農業天然災害現金救助除第十二條之二規定情形外，其作業程序及辦理期限如下：';
@@ -98,17 +128,17 @@ describe('App', () => {
   it('opens on the home screen with the four main tabs', () => {
     render(<App />);
     const nav = screen.getByRole('navigation', { name: '主選單' });
-    for (const label of ['首頁', '受災地圖', '田區比對', '補助助手']) {
+    for (const label of ['首頁', '雷達初篩', '田區比對', '補助助手']) {
       expect(within(nav).getByRole('button', { name: label })).toBeInTheDocument();
     }
     expect(within(nav).getByRole('button', { name: '首頁' })).toHaveAttribute('aria-current', 'page');
   });
 
-  it('home shows the globe and exactly three entry buttons', async () => {
+  it('home shows the globe and the five steps of the authority flow, in order', async () => {
     render(<App />);
     expect(await screen.findByTestId('globe')).toBeInTheDocument();
     const actions = screen.getByRole('navigation', { name: '開始使用' });
-    expect(within(actions).getAllByRole('button')).toHaveLength(3);
+    expect(within(actions).getAllByRole('button').map((b) => b.textContent?.replace(/^\d+|→$/g, ''))).toEqual(['颱風前航拍', '雷達初篩', '颱風後航拍', '田區比對', '補助助手']);
   });
 
   it('home opens with clouds, rain and coastlines on, and the scan ring off', async () => {
@@ -119,17 +149,15 @@ describe('App', () => {
     expect(within(layers).getByRole('checkbox', { name: '掃描光環' })).not.toBeChecked();
   });
 
-  it('the event picker has the pixel crop playground, hidden from assistive tech, and the map does not', () => {
+  it('the county picker has the pixel crop playground, hidden from assistive tech, and the flight map does not', () => {
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: '受災地圖' }));
-    const map = screen.getByRole('region', { name: '受災地圖' });
-    const playground = map.querySelector('.playground');
+    fireEvent.click(screen.getByRole('button', { name: '颱風前航拍' }));
+    const pre = screen.getByRole('region', { name: '颱風前航拍' });
+    const playground = pre.querySelector('.playground');
     expect(playground).toHaveAttribute('aria-hidden', 'true');
     expect(playground!.querySelectorAll('.prop')).toHaveLength(14);
-    fireEvent.change(within(map).getByRole('combobox', { name: /地區/ }), { target: { value: 'central' } });
-    fireEvent.change(within(map).getByRole('combobox', { name: /災害事件/ }), { target: { value: 'champi-2026-yunlin' } });
-    fireEvent.click(within(map).getByRole('button', { name: /進入受災地圖/ }));
-    expect(map.querySelector('.playground')).toBeNull();
+    pickChampi();
+    expect(pre.querySelector('.playground')).toBeNull();
   });
 
   it('an entry button flies to Taiwan, then opens its screen', async () => {
@@ -137,7 +165,7 @@ describe('App', () => {
     await screen.findByTestId('globe');
     const actions = screen.getByRole('navigation', { name: '開始使用' });
     await act(async () => {
-      fireEvent.click(within(actions).getByRole('button', { name: /田區雷達影像比對/ }));
+      fireEvent.click(within(actions).getByRole('button', { name: /田區比對/ }));
     });
     expect(flyToTaiwan).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('region', { name: '田區比對' })).toHaveClass('active');
@@ -147,67 +175,86 @@ describe('App', () => {
   it('hidden screens are inert so keyboard focus cannot reach them', () => {
     render(<App />);
     expect(screen.getByRole('region', { name: '首頁' })).not.toHaveAttribute('inert');
-    expect(document.querySelector('section[aria-label="受災地圖"]')).toHaveAttribute('inert');
-    fireEvent.click(screen.getByRole('button', { name: '受災地圖' }));
-    const map = screen.getByRole('region', { name: '受災地圖' });
+    expect(document.querySelector('section[aria-label="雷達初篩"]')).toHaveAttribute('inert');
+    fireEvent.click(screen.getByRole('button', { name: '雷達初篩' }));
+    const map = screen.getByRole('region', { name: '雷達初篩' });
     expect(map).not.toHaveAttribute('inert');
     expect(map).toHaveFocus();
   });
 
-  it('damage map asks for region, then an event from that region', () => {
-    render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: '受災地圖' }));
-    const map = screen.getByRole('region', { name: '受災地圖' });
-    const region = within(map).getByRole('combobox', { name: /地區/ });
-    const event = within(map).getByRole('combobox', { name: /災害事件/ });
-    expect(event).toBeDisabled();
+  it('pre-typhoon flights ask for region, county, then township; the choice is remembered and radar screening uses it', () => {
+    const { unmount } = render(<App />);
+    const map = screen.getByRole('region', { name: '雷達初篩' });
+    expect(within(map).getByRole('heading', { name: '先在颱風前航拍選擇鄉鎮' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '颱風前航拍' }));
+    const pre = screen.getByRole('region', { name: '颱風前航拍' });
+    expect(within(pre).getByRole('heading', { name: '要查看哪一個鄉鎮？' })).toBeInTheDocument();
+    const region = within(pre).getByRole('combobox', { name: /地區/ });
+    const county = within(pre).getByRole('combobox', { name: /縣市/ });
+    const town = within(pre).getByRole('combobox', { name: /鄉鎮市區/ });
+    expect(county).toBeDisabled();
+    // all 22 counties and cities, by region
+    const all = ['north', 'central', 'south', 'east', 'islands'].flatMap((r) => {
+      fireEvent.change(region, { target: { value: r } });
+      return within(county).getAllByRole('option').slice(1).map((o) => o.textContent);
+    });
+    expect(all).toHaveLength(22);
+    expect(all).toContain('金門縣');
     fireEvent.change(region, { target: { value: 'north' } });
-    expect(event).toBeDisabled();
-    expect(within(event).getByText('此地區尚無事件')).toBeInTheDocument();
+    fireEvent.change(county, { target: { value: '臺北市' } });
+    // every township is listed; those without data cannot be picked
+    expect(within(town).getByRole('option', { name: '大安區（尚無資料）' })).toBeDisabled();
+    expect(town).toHaveValue('');
+    expect(within(pre).queryByRole('button', { name: /進入颱風前航拍/ })).not.toBeInTheDocument();
     fireEvent.change(region, { target: { value: 'central' } });
-    expect(event).toBeEnabled();
-    expect(within(event).getByRole('option', { name: /薔琵颱風/ })).toBeInTheDocument();
-    fireEvent.change(event, { target: { value: 'champi-2026-yunlin' } });
-    // Not a farmer: no crop needed.
-    expect(within(map).queryByRole('combobox', { name: /這塊田種的作物/ })).not.toBeInTheDocument();
-    fireEvent.click(within(map).getByRole('button', { name: /進入受災地圖/ }));
+    fireEvent.change(county, { target: { value: '雲林縣' } });
+    expect(town).toHaveValue('臺西鄉');
+    expect(within(town).getAllByRole('option')).toHaveLength(21);
+    expect(within(pre).queryByRole('checkbox', { name: /我是農民/ })).not.toBeInTheDocument();
+    fireEvent.click(within(pre).getByRole('button', { name: /進入颱風前航拍/ }));
+    expect(within(pre).queryByRole('combobox', { name: /地區/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '雷達初篩' }));
     expect(within(map).getByRole('listbox', { name: '候選田區' })).toBeInTheDocument();
-    expect(screen.getByRole('banner')).toHaveTextContent('薔琵颱風 · 雲林縣');
+
+    // remembered: a fresh visit opens straight on the chosen county
+    unmount();
+    render(<App />);
+    expect(within(screen.getByRole('region', { name: '颱風前航拍' })).queryByRole('combobox', { name: /地區/ })).not.toBeInTheDocument();
+    // 更換鄉鎮 on the radar map reopens the picker on 颱風前航拍
+    fireEvent.click(within(screen.getByRole('region', { name: '雷達初篩' })).getByRole('button', { name: '更換鄉鎮' }));
+    expect(screen.getByRole('region', { name: '颱風前航拍' })).toHaveClass('active');
+    expect(within(screen.getByRole('region', { name: '颱風前航拍' })).getByRole('heading', { name: '要查看哪一個鄉鎮？' })).toBeInTheDocument();
   });
 
-  it('farmer card: optional, but once ticked the crop is required; the land parcel number reaches the estimate', () => {
+  it('farmer card in the relief assistant: optional, but once ticked the crop is required; the land parcel number is kept', () => {
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: '受災地圖' }));
-    const map = screen.getByRole('region', { name: '受災地圖' });
-    fireEvent.change(within(map).getByRole('combobox', { name: /地區/ }), { target: { value: 'central' } });
-    fireEvent.change(within(map).getByRole('combobox', { name: /災害事件/ }), { target: { value: 'champi-2026-yunlin' } });
-    fireEvent.click(within(map).getByRole('checkbox', { name: /我是農民/ }));
-    fireEvent.click(within(map).getByRole('button', { name: /進入受災地圖/ }));
-    expect(within(map).getByRole('alert')).toHaveTextContent('請選擇作物');
-    expect(within(map).getByRole('combobox', { name: /這塊田種的作物/ })).toHaveAttribute('aria-invalid', 'true');
-
-    fireEvent.change(within(map).getByRole('textbox', { name: /土地地籍/ }), { target: { value: '海口段 0123 地號' } });
-    fireEvent.change(within(map).getByRole('combobox', { name: /這塊田種的作物/ }), { target: { value: 'garlic' } });
-    fireEvent.click(within(map).getByRole('button', { name: /進入受災地圖/ }));
-    expect(within(map).getByRole('listbox', { name: '候選田區' })).toBeInTheDocument();
-
+    pickChampi();
+    asFarmer();
     fireEvent.click(screen.getByRole('button', { name: '補助助手' }));
     const assist = screen.getByRole('region', { name: '補助助手' });
-    expect(within(assist).getByText('海口段 0123 地號')).toBeInTheDocument();
-    expect(within(assist).getByText('大蒜（農民登記）')).toBeInTheDocument();
+    fireEvent.click(within(assist).getByRole('checkbox', { name: /我是農民/ }));
+    fireEvent.click(within(assist).getByRole('button', { name: '套用' }));
+    expect(within(assist).getByRole('alert')).toHaveTextContent('請選擇作物');
+    expect(within(assist).getByRole('combobox', { name: /這塊田種的作物/ })).toHaveAttribute('aria-invalid', 'true');
+
+    fireEvent.change(within(assist).getByRole('textbox', { name: /土地地籍/ }), { target: { value: '海口段 0123 地號' } });
+    fireEvent.change(within(assist).getByRole('combobox', { name: /這塊田種的作物/ }), { target: { value: 'garlic' } });
+    fireEvent.click(within(assist).getByRole('button', { name: '套用' }));
+    expect(within(assist).queryByRole('alert')).not.toBeInTheDocument();
+    expect(within(assist).getByRole('textbox', { name: /土地地籍/ })).toHaveValue('海口段 0123 地號');
   });
 
   it('switches the whole interface to English', () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'EN' }));
     const nav = screen.getByRole('navigation', { name: 'Main menu' });
-    expect(within(nav).getByRole('button', { name: 'Damage map' })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: 'Radar screening' })).toBeInTheDocument();
     expect(document.documentElement.lang).toBe('en');
     fireEvent.click(within(nav).getByRole('button', { name: 'Relief assistant' }));
     const assist = screen.getByRole('region', { name: 'Relief assistant' });
-    expect(within(assist).getByText('Decided by the authority')).toBeInTheDocument();
+    expect(within(assist).getByText('Current relief announcements')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '中' }));
-    expect(within(screen.getByRole('navigation', { name: '主選單' })).getByRole('button', { name: '受災地圖' })).toBeInTheDocument();
+    expect(within(screen.getByRole('navigation', { name: '主選單' })).getByRole('button', { name: '雷達初篩' })).toBeInTheDocument();
   });
 
   it('selecting a parcel on the map list updates the comparison screen', () => {
@@ -297,6 +344,20 @@ describe('App', () => {
     expect(send).toBeEnabled();
   });
 
+  it('a farmer sees the home page and the relief assistant, which asks for the county first', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('switch', { name: '農政專業模式' }));
+    expect(within(screen.getByRole('navigation', { name: '主選單' })).getAllByRole('button').map((b) => b.textContent)).toEqual(['首頁', '補助助手']);
+    fireEvent.click(screen.getByRole('button', { name: '補助助手' }));
+    const assist = screen.getByRole('region', { name: '補助助手' });
+    fireEvent.change(within(assist).getByRole('combobox', { name: /地區/ }), { target: { value: 'central' } });
+    fireEvent.change(within(assist).getByRole('combobox', { name: /縣市/ }), { target: { value: '雲林縣' } });
+    fireEvent.click(within(assist).getByRole('button', { name: /進入補助助手/ }));
+    expect(within(assist).getByRole('checkbox', { name: /我是農民/ })).toBeInTheDocument();
+    fireEvent.click(within(assist).getByRole('button', { name: '更換鄉鎮' }));
+    expect(within(assist).getByRole('combobox', { name: /縣市/ })).toHaveValue('雲林縣');
+  });
+
   it('relief assistant: a farmer gets plain words, the law stays verbatim, and the switch shows the authority view', async () => {
     const fetchMock = agentFetch(authorityReply());
     vi.stubGlobal('fetch', fetchMock);
@@ -304,8 +365,11 @@ describe('App', () => {
     openChampiMap();
     fireEvent.click(screen.getByRole('button', { name: '補助助手' }));
     const assist = screen.getByRole('region', { name: '補助助手' });
-    const viewSwitch = within(assist).getByRole('switch', { name: '農政專業模式' });
+    const viewSwitch = screen.getByRole('switch', { name: '農政專業模式' });
+    // back to the farmer view: only 首頁 and 補助助手 stay in the menu
+    fireEvent.click(viewSwitch);
     expect(viewSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(within(screen.getByRole('navigation', { name: '主選單' })).getAllByRole('button').map((b) => b.textContent)).toEqual(['首頁', '補助助手']);
 
     fireEvent.click(within(assist).getByRole('button', { name: '申請需要哪些文件？' }));
     expect(await within(assist).findByText(/回波升高 \+4\.02 dB/)).toBeInTheDocument();
@@ -347,7 +411,7 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'EN' }));
     fireEvent.click(screen.getByRole('button', { name: 'Relief assistant' }));
     const assist = screen.getByRole('region', { name: 'Relief assistant' });
-    expect(within(assist).getByRole('switch', { name: 'Authority view' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('switch', { name: 'Authority view' })).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(within(assist).getByRole('button', { name: 'What documents do I need?' }));
     expect(await within(assist).findByText(/\[Observation\] YL-CAND-01/)).toBeInTheDocument();
     expect(within(assist).getByText(ARTICLE_12)).toBeInTheDocument();
@@ -390,22 +454,22 @@ describe('App', () => {
   it('rejects unknown or cross-case parcel IDs instead of falling back to the first parcel', () => {
     const noop = vi.fn();
     const { rerender } = render(
-      <CompareScreen selectedId="4183" onSelect={noop} go={noop} eventId="champi-2026-yunlin" onEvent={noop} farmer={null} onFarmer={noop} savedFarmers={{}} />,
+      <CompareScreen selectedId="4183" onSelect={noop} go={noop} eventId="champi-2026-yunlin" onEvent={noop} picking={false} onChangeEvent={noop} farmer={null} onFarmer={noop} savedFarmers={{}} view="authority" />,
     );
     expect(screen.getByRole('status')).toHaveTextContent('Taixi field not found');
 
     rerender(
-      <AssistScreen selectedId="4183" onSelect={noop} go={noop} eventId={null} onEvent={noop} farmer={null} onFarmer={noop} savedFarmers={{}} />,
+      <AssistScreen selectedId="4183" onSelect={noop} go={noop} eventId={null} onEvent={noop} picking={false} onChangeEvent={noop} farmer={null} onFarmer={noop} savedFarmers={{}} view="authority" />,
     );
     expect(screen.getByRole('status')).toHaveTextContent('Taixi field not found');
   });
 
-  it('the comparison waits for a disaster picked on the damage map', () => {
+  it('the comparison waits for a county picked on pre-typhoon flights', () => {
     render(<App />);
     const compare = screen.getByRole('region', { name: '田區比對' });
-    expect(within(compare).getByRole('heading', { name: '先在受災地圖選一場災害' })).toBeInTheDocument();
-    fireEvent.click(within(compare).getByRole('button', { name: /到受災地圖/ }));
-    expect(screen.getByRole('region', { name: '受災地圖' })).toHaveClass('active');
+    expect(within(compare).getByRole('heading', { name: '先在颱風前航拍選擇鄉鎮' })).toBeInTheDocument();
+    fireEvent.click(within(compare).getByRole('button', { name: /到颱風前航拍/ }));
+    expect(screen.getByRole('region', { name: '颱風前航拍' })).toHaveClass('active');
   });
 
   it('compare screen notes what the VH series shows, each point numbered on the chart', () => {
@@ -482,7 +546,7 @@ describe('App', () => {
     vi.unstubAllGlobals();
   });
 
-  it('a signed-in farmer gets their saved crop back in the picker, and changes are saved', async () => {
+  it('a signed-in farmer gets their saved crop back in the relief assistant, and changes are saved', async () => {
     const calls: { method: string; url: string; body?: unknown }[] = [];
     const saved = [{ event_id: 'champi-2026-yunlin', field_id: null, crop: 'garlic', crop_other: null, cadastral: '海口段 0123 地號' }];
     vi.stubGlobal(
@@ -498,16 +562,16 @@ describe('App', () => {
     );
     render(<App />);
     await screen.findByText('A Farmer');
-    fireEvent.click(screen.getByRole('button', { name: '受災地圖' }));
-    const map = screen.getByRole('region', { name: '受災地圖' });
-    fireEvent.change(within(map).getByRole('combobox', { name: /地區/ }), { target: { value: 'central' } });
-    fireEvent.change(within(map).getByRole('combobox', { name: /災害事件/ }), { target: { value: 'champi-2026-yunlin' } });
-    expect(within(map).getByRole('checkbox', { name: /我是農民/ })).toBeChecked();
-    expect(within(map).getByRole('combobox', { name: /這塊田種的作物/ })).toHaveValue('garlic');
-    expect(within(map).getByRole('textbox', { name: /土地地籍/ })).toHaveValue('海口段 0123 地號');
+    pickChampi();
+    asFarmer();
+    fireEvent.click(screen.getByRole('button', { name: '補助助手' }));
+    const assist = screen.getByRole('region', { name: '補助助手' });
+    expect(within(assist).getByRole('checkbox', { name: /我是農民/ })).toBeChecked();
+    expect(within(assist).getByRole('combobox', { name: /這塊田種的作物/ })).toHaveValue('garlic');
+    expect(within(assist).getByRole('textbox', { name: /土地地籍/ })).toHaveValue('海口段 0123 地號');
 
-    fireEvent.change(within(map).getByRole('combobox', { name: /這塊田種的作物/ }), { target: { value: 'peanut' } });
-    fireEvent.click(within(map).getByRole('button', { name: /進入受災地圖/ }));
+    fireEvent.change(within(assist).getByRole('combobox', { name: /這塊田種的作物/ }), { target: { value: 'peanut' } });
+    fireEvent.click(within(assist).getByRole('button', { name: '套用' }));
     await act(async () => {});
     expect(calls).toContainEqual({ method: 'PUT', url: '/api/me/fields/champi-2026-yunlin', body: { crop: 'peanut', crop_other: null, cadastral: '海口段 0123 地號' } });
     vi.unstubAllGlobals();
@@ -532,7 +596,7 @@ describe('App', () => {
     vi.unstubAllGlobals();
   });
 
-  it('signed in, assistant answers are kept and an estimate can be saved', async () => {
+  it('signed in, assistant answers are kept', async () => {
     const calls: { method: string; url: string; body?: Record<string, unknown> }[] = [];
     const catalog = {
       schedule_version_id: 'V1',
@@ -559,16 +623,12 @@ describe('App', () => {
     );
     render(<App />);
     await screen.findByText('A Farmer');
-    openChampiMap();
-    fireEvent.click(screen.getByRole('button', { name: '補助助手' }));
-    const assist = screen.getByRole('region', { name: '補助助手' });
+    pickChampi();
+    const assist = farmGarlic();
     fireEvent.click(within(assist).getByRole('button', { name: '申請需要哪些文件？' }));
     await within(assist).findByText(/回波升高 \+4\.02 dB/);
     expect(calls.find((c) => c.url === '/api/me/assistant-log')?.body).toMatchObject({ field_id: 'YL-CAND-01', view: 'farmer', lang: 'zh', question: '申請需要哪些文件？' });
-
-    fireEvent.click(await within(assist).findByRole('button', { name: '存下這次試算' }));
-    expect(await within(assist).findByRole('button', { name: '已存下' })).toBeDisabled();
-    expect(calls.find((c) => c.url === '/api/me/estimates')?.body).toMatchObject({ field_id: 'YL-CAND-01', crop_item_id: 'veg_6', loss_threshold: 'meets_20_percent' });
+    expect(within(assist).queryByRole('button', { name: '存下這次試算' })).not.toBeInTheDocument();
     vi.unstubAllGlobals();
   });
 

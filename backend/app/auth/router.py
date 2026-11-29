@@ -1,7 +1,8 @@
 """Optional Google sign-in (`/api/auth/*`) and what a signed-in user saves (`/api/me/*`).
 
 The site works without signing in; signing in only lets a user's own data be kept: their crop and
-field per disaster, the assistant answers they got, and the relief estimates they chose to save. The browser
+field per disaster, the assistant answers they got, and the relief estimates they chose to save. Authorities
+also confirm drone launch points (`/api/launch-sites/*`), which every visitor can read. The browser
 gets a Google ID token from Google Identity Services, the backend verifies it, and answers with
 an HttpOnly session cookie. Configuration (all optional; sign-in is off unless the first two are set):
 
@@ -36,6 +37,7 @@ CropKey = Literal["rice", "garlic", "peanut", "corn", "sweet_potato", "vegetable
 EVENT_ID = r"^[a-z0-9-]{1,64}$"
 FIELD_ID = r"^[A-Z0-9-]{1,32}$"
 MAX_REPLY_BYTES = 200_000
+AREA = r"^[a-z0-9-]{1,32}$"
 
 
 def verify_google_id_token(credential: str, client_id: str) -> dict[str, Any]:
@@ -99,6 +101,12 @@ class EstimateIn(BaseModel):
     loss_threshold: Literal["unverified", "below_20_percent", "meets_20_percent", "article_12_simplified_exception"]
 
 
+class LaunchSiteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    lonlat: tuple[float, float]
+    note: str | None = Field(default=None, max_length=200)
+
+
 def _blank(text: str | None) -> str | None:
     return (text or "").strip() or None
 
@@ -132,6 +140,12 @@ def create_auth_router(
         if not user:
             raise HTTPException(401, "Not signed in.")
         return _require(), user
+
+    def _authority(request: Request) -> tuple[UserStore, User]:
+        users, user = _signed_in(request)
+        if user.role != "authority":
+            raise HTTPException(403, "Only authorities confirm launch points.")
+        return users, user
 
     def _set_cookie(request: Request, response: Response, token: str) -> None:
         # Cloud Run terminates TLS in front of the app, so trust its forwarded scheme.
@@ -246,6 +260,26 @@ def create_auth_router(
     def my_estimates(request: Request, limit: int = Query(20, ge=1, le=100)) -> list[dict[str, Any]]:
         users, user = _signed_in(request)
         return users.list_estimates(user.id, limit)
+
+    @router.get("/api/launch-sites/{area}")
+    def launch_sites(area: str = Path(pattern=AREA)) -> list[dict[str, Any]]:
+        if store is None:
+            raise HTTPException(503, "No database on this server.")
+        return store.list_launch_sites(area)
+
+    @router.post("/api/launch-sites/{area}", status_code=201)
+    def confirm_launch_site(body: LaunchSiteIn, request: Request, area: str = Path(pattern=AREA)) -> dict[str, Any]:
+        users, user = _authority(request)
+        lon, lat = body.lonlat
+        if not (-180 <= lon <= 180 and -90 <= lat <= 90):
+            raise HTTPException(422, "Not a longitude/latitude.")
+        return users.add_launch_site(user.id, area, lon, lat, _blank(body.note))
+
+    @router.delete("/api/launch-sites/{area}/{site_id}", status_code=204)
+    def remove_launch_site(request: Request, site_id: int, area: str = Path(pattern=AREA)) -> Response:
+        users, _ = _authority(request)
+        users.delete_launch_site(area, site_id)
+        return Response(status_code=204)
 
     return router
 

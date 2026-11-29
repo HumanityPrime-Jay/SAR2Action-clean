@@ -8,9 +8,12 @@ import type { ScreenKey, ScreenProps } from './types';
 // MapLibre is large; load it only for the home globe.
 const Globe = lazy(() => import('../ui/Globe'));
 
-const ACTIONS: { to: ScreenKey; label: Text; icon: 'map' | 'compare' | 'assist' }[] = [
-  { to: 'map', label: { zh: '受災田區地圖', en: 'Damaged field map' }, icon: 'map' },
-  { to: 'compare', label: { zh: '田區雷達影像比對', en: 'Field radar comparison' }, icon: 'compare' },
+/** The authority's steps, in the order of the work: before the typhoon, radar after it, drones, then relief. */
+const ACTIONS: { to: ScreenKey; label: Text; icon: 'preflight' | 'map' | 'postflight' | 'compare' | 'assist' }[] = [
+  { to: 'preflight', label: { zh: '颱風前航拍', en: 'Pre-typhoon flights' }, icon: 'preflight' },
+  { to: 'map', label: { zh: '雷達初篩', en: 'Radar screening' }, icon: 'map' },
+  { to: 'postflight', label: { zh: '颱風後航拍', en: 'Post-typhoon flights' }, icon: 'postflight' },
+  { to: 'compare', label: { zh: '田區比對', en: 'Field compare' }, icon: 'compare' },
   { to: 'assist', label: { zh: '補助助手', en: 'Relief assistant' }, icon: 'assist' },
 ];
 
@@ -20,7 +23,7 @@ const DATA_TOGGLES: { key: keyof GlobeLayers; label: Text; source: string }[] = 
   { key: 'borders', label: { zh: '海岸線', en: 'Coastlines' }, source: '' },
 ];
 
-export function HomeScreen({ go }: ScreenProps) {
+export function HomeScreen({ go, view }: ScreenProps) {
   const t = useT();
   const { lang } = useLang();
   const globeRef = useRef<GlobeHandle>(null);
@@ -79,7 +82,7 @@ export function HomeScreen({ go }: ScreenProps) {
       </div>
 
       <nav className="globe-actions" aria-label={t('開始使用', 'Get started')}>
-        {ACTIONS.map((a, i) => (
+        {(view === 'farmer' ? ACTIONS.filter((a) => a.to === 'assist') : ACTIONS).map((a, i) => (
           <button key={a.to} className={`globe-action box${i === 0 ? ' primary' : ''}`} onClick={() => open(a.to)} disabled={flying}>
             <span className="no mono">{String(i + 1).padStart(2, '0')}</span>
             <Icon name={a.icon} size={22} />

@@ -76,7 +76,7 @@ export const PARCELS: Parcel[] = comparison.fields.map((f) => {
   if (!geometry) throw new Error(`Missing geometry for ${f.field_id}`);
   return {
     id: f.field_id,
-    town: { zh: '台西鄉', en: 'Taixi' },
+    town: { zh: '臺西鄉', en: 'Taixi' },
     areaHa: f.field_area_m2 / 10_000,
     sourceAreaM2: f.field_area_m2,
     areaSource: 'SOURCE_FARMLAND',
@@ -102,7 +102,7 @@ export const TYPHOON_DAY = '2026-10-23';
 
 export const CASE = {
   id: investigation.case_id,
-  town: { zh: '雲林縣 台西鄉', en: 'Taixi, Yunlin' } as Text,
+  town: { zh: '雲林縣 臺西鄉', en: 'Taixi, Yunlin' } as Text,
   provenance: investigation.provenance_status,
 };
 
@@ -310,3 +310,14 @@ export const YUNLIN_AREA = {
 
 /** Large NT$ amount: 1.58 億 / 157.7 million. */
 export const bigNtd = (ntd: number, lang: Lang) => (lang === 'zh' ? `${(ntd / 1e8).toFixed(2)} 億` : `${(ntd / 1e6).toFixed(1)} million`);
+
+/** Extent of the radar map (the five candidate fields, padded 30%); the flight maps use the same one. */
+export const MAP_EXTENT = (() => {
+  const pts = PARCELS.flatMap((p) => polygonRings(p.geometry).flat(2));
+  const lngs = pts.map((p) => p[0]);
+  const lats = pts.map((p) => p[1]);
+  const pad = 0.3;
+  const dLng = Math.max(...lngs) - Math.min(...lngs);
+  const dLat = Math.max(...lats) - Math.min(...lats);
+  return { west: Math.min(...lngs) - dLng * pad, east: Math.max(...lngs) + dLng * pad, south: Math.min(...lats) - dLat * pad, north: Math.max(...lats) + dLat * pad };
+})();

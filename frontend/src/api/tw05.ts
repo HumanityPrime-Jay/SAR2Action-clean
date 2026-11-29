@@ -123,7 +123,16 @@ export interface TwAgroReliefCatalog {
   statutory_loss_threshold_fraction: number;
   items: TwAgroReliefScheduleItem[];
   /** Yunlin relief announcements for this disaster, with their application windows. */
-  announcements?: { doc_id: string; application_end_iso: string; expired_as_of_reference_date: boolean }[];
+  announcements?: {
+    doc_id: string;
+    application_end_iso: string;
+    expired_as_of_reference_date: boolean;
+    disaster_event?: string;
+    applicable_items_text?: string;
+    application_start_iso?: string;
+    statutory_exception?: string;
+    official_url?: string;
+  }[];
 }
 
 export interface TwAgroReliefEstimateRequest {

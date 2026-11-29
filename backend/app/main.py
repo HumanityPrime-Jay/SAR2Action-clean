@@ -42,6 +42,7 @@ from backend.app.schemas.investigation_v3 import InvestigationV3Request, Investi
 from backend.app.services.investigation_v3 import InvestigationV3Service, get_champi_evidence
 from backend.app.services.agent_orchestrator import AgentOrchestrator, InvestigateRequest, StoryRequest as AgentStoryRequest
 from backend.app.services.spatial_ranking import SpatialRequest, SpatialDataUnavailable
+from backend.app.api.drone import router as drone_router
 from backend.app.api.gis import router as gis_router
 from backend.app.auth.router import router_from_env as auth_router_from_env
 from backend.app.schemas.taiwan_agro import (
@@ -82,6 +83,7 @@ if _cors_origins:
     )
 
 app.include_router(gis_router)
+app.include_router(drone_router)
 science_service = ScienceService()
 taiwan_agro_service = TaiwanAgroService()
 app.include_router(

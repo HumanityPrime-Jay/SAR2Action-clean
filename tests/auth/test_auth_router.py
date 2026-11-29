@@ -78,3 +78,24 @@ def test_delete_me_removes_the_user_and_session():
 
 def test_me_without_cookie_is_401():
     assert client().get("/api/me").status_code == 401
+
+
+def test_launch_sites_are_public_to_read_and_only_authorities_confirm_them():
+    c = client(authority={"officer@example.com"}, verify=lambda t, cid: claims(email="officer@example.com", sub="g-9"))
+    assert c.get("/api/launch-sites/taixi").json() == []
+    site = {"lonlat": [120.2236, 23.7298], "note": "路邊空地"}
+    assert c.post("/api/launch-sites/taixi", json=site).status_code == 401
+    c.post("/api/auth/google", json={"credential": CREDENTIAL})
+    r = c.post("/api/launch-sites/taixi", json=site)
+    assert r.status_code == 201 and r.json()["lonlat"] == [120.2236, 23.7298]
+    c.cookies.clear()
+    assert [s["note"] for s in c.get("/api/launch-sites/taixi").json()] == ["路邊空地"]
+    assert c.get("/api/launch-sites/mailiao").json() == []
+
+
+def test_farmers_cannot_confirm_or_remove_launch_sites():
+    c = client()
+    c.post("/api/auth/google", json={"credential": CREDENTIAL})
+    assert c.post("/api/launch-sites/taixi", json={"lonlat": [120.2, 23.7]}).status_code == 403
+    assert c.delete("/api/launch-sites/taixi/1").status_code == 403
+    assert c.post("/api/launch-sites/taixi", json={"lonlat": [500, 23.7]}).status_code == 403

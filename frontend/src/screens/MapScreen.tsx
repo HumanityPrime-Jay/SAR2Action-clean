@@ -1,11 +1,9 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CASE, type LngLat, NISAR_TAIXI, OFFICIAL_LOSS, PARCELS, TOWNSHIPS, YUNLIN_AREA, type Parcel, TREND_COLOR, bigNtd, TREND_LABEL, type Trend, geometryPath, parcelById, polygonRings, trendOf } from '../data/champi';
+import { CASE, type LngLat, MAP_EXTENT, NISAR_TAIXI, OFFICIAL_LOSS, PARCELS, TOWNSHIPS, YUNLIN_AREA, type Parcel, TREND_COLOR, bigNtd, TREND_LABEL, type Trend, geometryPath, parcelById, polygonRings, trendOf } from '../data/champi';
 import { type FarmerInfo, cropName } from '../data/farmer';
 import { formatDb } from '../demo/fields';
 import { type Lang, type Text, useLang, useT } from '../i18n';
 import { FieldRow, Icon, TrendTag } from '../ui/shared';
-import { PixelPlayground } from '../ui/PixelPlayground';
-import { EventPicker } from './EventPicker';
 import type { ScreenProps } from './types';
 
 const POPUP_W = 250;
@@ -26,16 +24,7 @@ type Filter = Trend | 'all';
  * Width is fixed; height follows the true aspect ratio of the padded extent.
  */
 const PROJ = (() => {
-  const pts = PARCELS.flatMap((p) => polygonRings(p.geometry).flat(2));
-  const lngs = pts.map((p) => p[0]);
-  const lats = pts.map((p) => p[1]);
-  const pad = 0.3;
-  const dLng = Math.max(...lngs) - Math.min(...lngs);
-  const dLat = Math.max(...lats) - Math.min(...lats);
-  const west = Math.min(...lngs) - dLng * pad;
-  const east = Math.max(...lngs) + dLng * pad;
-  const north = Math.max(...lats) + dLat * pad;
-  const south = Math.min(...lats) - dLat * pad;
+  const { west, east, north, south } = MAP_EXTENT;
   const cos = Math.cos((((north + south) / 2) * Math.PI) / 180);
   const W = 772;
   const s = W / ((east - west) * cos);
@@ -113,26 +102,19 @@ function downloadCsv(rows: Parcel[], lang: Lang) {
   URL.revokeObjectURL(url);
 }
 
-export function MapScreen({ eventId, onEvent, farmer, onFarmer, savedFarmers, ...props }: ScreenProps) {
-  const [changing, setChanging] = useState(false);
-  if (!eventId || changing) {
+export function MapScreen({ eventId, onEvent: _onEvent, picking: _picking, onChangeEvent, farmer, onFarmer: _onFarmer, savedFarmers: _saved, ...props }: ScreenProps) {
+  const t = useT();
+  // the county is chosen once, on 颱風前航拍
+  if (!eventId)
     return (
-      <>
-        <EventPicker
-          initialId={eventId}
-          initialFarmer={farmer}
-          saved={savedFarmers}
-          onPick={(id, info) => {
-            onEvent(id);
-            onFarmer(info, id);
-            setChanging(false);
-          }}
-        />
-        <PixelPlayground />
-      </>
+      <div className="cmp-empty">
+        <h1 className="h2">{t('先在颱風前航拍選擇鄉鎮', 'Pick a township in pre-typhoon flights first')}</h1>
+        <button className="btn btn-primary" onClick={onChangeEvent}>
+          {t('到颱風前航拍 →', 'Go to pre-typhoon flights →')}
+        </button>
+      </div>
     );
-  }
-  return <DamageMap {...props} farmer={farmer} onChangeEvent={() => setChanging(true)} />;
+  return <DamageMap {...props} farmer={farmer} onChangeEvent={onChangeEvent} />;
 }
 
 // Mounted only once an event is chosen, so its size observer sees the real sheet.
@@ -269,7 +251,7 @@ function DamageMap({
           <div className="sheet-title-row">
             <b>{t(CASE.town)}</b>
             <button className="btn change-event" onClick={onChangeEvent}>
-              {t('更換事件', 'Change event')}
+              {t('更換鄉鎮', 'Change township')}
             </button>
           </div>
           {`${((PROJ.north + PROJ.south) / 2).toFixed(2)}°N ${((PROJ.west + PROJ.east) / 2).toFixed(2)}°E`}

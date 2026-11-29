@@ -50,6 +50,9 @@ class UserStore(Protocol):
     def list_assistant_log(self, user_id: str, limit: int) -> list[dict[str, Any]]: ...
     def add_estimate(self, user_id: str, entry: dict[str, Any]) -> None: ...
     def list_estimates(self, user_id: str, limit: int) -> list[dict[str, Any]]: ...
+    def list_launch_sites(self, area: str) -> list[dict[str, Any]]: ...
+    def add_launch_site(self, user_id: str, area: str, lon: float, lat: float, note: str | None) -> dict[str, Any]: ...
+    def delete_launch_site(self, area: str, site_id: int) -> None: ...
 
 
 class MemoryUserStore:
@@ -63,6 +66,7 @@ class MemoryUserStore:
         self._fields: dict[tuple[str, str], FarmerField] = {}
         self._logs: dict[str, list[dict[str, Any]]] = {}
         self._estimates: dict[str, list[dict[str, Any]]] = {}
+        self._sites: list[dict[str, Any]] = []
 
     def upsert_google_user(self, google_sub: str, email: str, name: str | None, role: Role) -> User:
         with self._lock:
@@ -127,6 +131,20 @@ class MemoryUserStore:
     def list_estimates(self, user_id: str, limit: int) -> list[dict[str, Any]]:
         with self._lock:
             return list(self._estimates.get(user_id, [])[:limit])
+
+    def list_launch_sites(self, area: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return [{k: v for k, v in s.items() if k != "area"} for s in self._sites if s["area"] == area]
+
+    def add_launch_site(self, user_id: str, area: str, lon: float, lat: float, note: str | None) -> dict[str, Any]:
+        with self._lock:
+            site = {"id": len(self._sites) + 1, "area": area, "lonlat": [lon, lat], "note": note, "confirmed_at": datetime.now(timezone.utc).isoformat()}
+            self._sites.append(site)
+            return {k: v for k, v in site.items() if k != "area"}
+
+    def delete_launch_site(self, area: str, site_id: int) -> None:
+        with self._lock:
+            self._sites = [s for s in self._sites if not (s["area"] == area and s["id"] == site_id)]
 
 
 class CloudSqlUserStore:
@@ -262,3 +280,24 @@ class CloudSqlUserStore:
         )
         keys = ("field_id", "crop_item_id", "area_ha", "loss_threshold", "result_status", "amount_twd", "schedule_version", "created_at")
         return [{**dict(zip(keys, r)), "area_ha": float(r[2]), "created_at": r[7].isoformat()} for r in rows]
+
+    def list_launch_sites(self, area: str) -> list[dict[str, Any]]:
+        rows = self._run(
+            "SELECT id, lon, lat, note, confirmed_at FROM launch_sites WHERE area = %s ORDER BY confirmed_at DESC",
+            (area,),
+            fetch=True,
+        )
+        return [{"id": r[0], "lonlat": [r[1], r[2]], "note": r[3], "confirmed_at": r[4].isoformat()} for r in rows]
+
+    def add_launch_site(self, user_id: str, area: str, lon: float, lat: float, note: str | None) -> dict[str, Any]:
+        rows = self._run(
+            """INSERT INTO launch_sites (area, lon, lat, note, confirmed_by) VALUES (%s, %s, %s, %s, %s::uuid)
+               RETURNING id, lon, lat, note, confirmed_at""",
+            (area, lon, lat, note, user_id),
+            fetch=True,
+        )
+        r = rows[0]
+        return {"id": r[0], "lonlat": [r[1], r[2]], "note": r[3], "confirmed_at": r[4].isoformat()}
+
+    def delete_launch_site(self, area: str, site_id: int) -> None:
+        self._run("DELETE FROM launch_sites WHERE area = %s AND id = %s", (area, site_id))

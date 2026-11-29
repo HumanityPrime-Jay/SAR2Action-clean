@@ -1,26 +1,71 @@
 import React, { useRef, useState } from 'react';
-import {
-  CAUSES,
-  INVESTIGATED_FIELD,
-  type LngLat,
-  NISAR_TAIXI,
-  type Parcel,
-  QA_TESTS,
-  type VhPoint,
-  WARNING,
-  geometryPath,
-  parcelById,
-  polygonRings,
-} from '../data/champi';
+import { CAUSES, INVESTIGATED_FIELD, type LngLat, NISAR_TAIXI, OFFICIAL_LOSS, type Parcel, QA_TESTS, type VhPoint, WARNING, geometryPath, parcelById, polygonRings } from '../data/champi';
 import { EVENTS } from '../data/events';
 import { cropName } from '../data/farmer';
 import { formatDb } from '../demo/fields';
 import { type Lang, type Text, useLang, useT } from '../i18n';
 import { Icon } from '../ui/shared';
 import { EvidenceGraph } from './EvidenceGraph';
+import { type TaixiDemo, useJson } from './TaixiMap';
 import type { ScreenProps } from './types';
 
 type Mode = 'side' | 'swipe';
+type Source = 'radar' | 'drone';
+
+/** Lodging maps from the 颱風後航拍 demo (EffiRLD on NCHU dataset photos); which photo stands for which field is simulated. */
+interface DronePhotos {
+  photos: {
+    id: string;
+    name: string;
+    areaHa: Record<'background' | 'rice' | 'road' | 'arable' | 'lodging', number>;
+  }[];
+}
+const DRONE_DIR = '/studio/postflight/';
+/** Yield loss by growth stage when the crop lodges (趙 2018): about 15 days after heading 36.4%, about 30 days 8.3%. */
+const STAGE_CUT = [
+  { days: 15, cut: 36.4 },
+  { days: 30, cut: 8.3 },
+];
+/** Taiwan crop loss per no-harvest hectare (MOA report): the V in loss = lodged area × yield loss × V. */
+const LOSS_PER_HA = OFFICIAL_LOSS.taiwanCropNtd / OFFICIAL_LOSS.noHarvestHa;
+
+/**
+ * Loss of one field from the drone's lodged area: its heading date (simulated, 颱風前航拍 demo) against the day the
+ * typhoon comes closest gives the stage, the nearer of the two measured stages gives the yield loss. Before heading: none.
+ */
+function lodgingLoss(lodgedHa: number, pre: TaixiDemo, id: string) {
+  const heading = pre.parcels.find((p) => p.id === id)?.heading;
+  if (!heading) return null;
+  const closest = new Date(pre.forecast.issued).getTime() + pre.flight.closestHr * 3600e3;
+  const days = Math.round((closest - new Date(heading).getTime()) / 86400e3);
+  if (days < 0) return null;
+  const { cut } = STAGE_CUT.reduce((a, b) => (Math.abs(b.days - days) < Math.abs(a.days - days) ? b : a));
+  return { days, cut, ntd: lodgedHa * (cut / 100) * LOSS_PER_HA };
+}
+
+/** Per candidate field: a partly lodged NCHU photo field of similar shape and angle (scripts/build_compare_photos.py); demo pairing. */
+interface DroneMatch {
+  photo: string;
+  outline: [number, number][];
+  lodged: number;
+  at: [number, number];
+  radarShare: number; // the field's long side as a share of the radar view's width
+}
+const ZOOMS = [1, 1.5, 2, 3];
+/** The part of the photo shown: centred on the field like the radar view, kept inside the photo (no black edges), smaller with each zoom step. */
+function windowOf(m: DroneMatch, zoom: number) {
+  const long = Math.max(...m.outline.map((p, i) => Math.hypot(p[0] - m.outline[(i + 1) % 4][0], p[1] - m.outline[(i + 1) % 4][1])));
+  // at zoom 1 the field takes the same share of the view as on the radar, as far as the photo allows
+  const w = Math.min(1, long / m.radarShare) / zoom;
+  const at = (v: number) => Math.min(1 - w / 2, Math.max(w / 2, v)) - w / 2;
+  return `${at(m.at[0])} ${at(m.at[1])} ${w} ${w}`;
+}
+const DRONE_LEGEND: { label: Text; color: string }[] = [
+  { label: { zh: '倒伏水稻', en: 'Lodged rice' }, color: '#E62828' },
+  { label: { zh: '正常水稻', en: 'Standing rice' }, color: '#2ECC71' },
+  { label: { zh: '耕地', en: 'Arable land' }, color: '#AA6E3C' },
+  { label: { zh: '道路', en: 'Road' }, color: '#A0A0A0' },
+];
 type Pol = 'HH' | 'HV';
 type Scene = (typeof NISAR_TAIXI.comparePair)[number];
 const isPre = (s: Scene) => s.period.startsWith('PRE');
@@ -141,10 +186,19 @@ function findings(parcel: Parcel): Finding[] {
       date: mid.date,
       db: mid.db,
       text: !big
-        ? { zh: `警報期間變化不大（${formatDb(d)}）。`, en: `Little change during the warning (${formatDb(d)}).` }
+        ? {
+            zh: `警報期間變化不大（${formatDb(d)}）。`,
+            en: `Little change during the warning (${formatDb(d)}).`,
+          }
         : d > 0
-          ? { zh: `警報期間回波升高 ${formatDb(d)}。地表變粗糙或變濕，回波都會變強。`, en: `Return rose ${formatDb(d)} during the warning. Rougher or wetter ground both raise it.` }
-          : { zh: `警報期間回波降低 ${formatDb(d)}。積水會讓回波變弱。`, en: `Return fell ${formatDb(d)} during the warning. Standing water lowers it.` },
+          ? {
+              zh: `警報期間回波升高 ${formatDb(d)}。地表變粗糙或變濕，回波都會變強。`,
+              en: `Return rose ${formatDb(d)} during the warning. Rougher or wetter ground both raise it.`,
+            }
+          : {
+              zh: `警報期間回波降低 ${formatDb(d)}。積水會讓回波變弱。`,
+              en: `Return fell ${formatDb(d)} during the warning. Standing water lowers it.`,
+            },
     },
     {
       year: 2026,
@@ -152,10 +206,19 @@ function findings(parcel: Parcel): Finding[] {
       db: post.db,
       text:
         Math.abs(after) < AFTER_DB
-          ? { zh: `颱風後回到接近颱風前（${formatDb(after)}），變化沒有留下來。`, en: `Back near the pre-typhoon level (${formatDb(after)}); the change did not last.` }
+          ? {
+              zh: `颱風後回到接近颱風前（${formatDb(after)}），變化沒有留下來。`,
+              en: `Back near the pre-typhoon level (${formatDb(after)}); the change did not last.`,
+            }
           : after > 0
-            ? { zh: `颱風後仍比颱風前高 ${formatDb(after)}。`, en: `Still ${formatDb(after)} above the pre-typhoon level.` }
-            : { zh: `颱風後仍比颱風前低 ${formatDb(after)}。`, en: `Still ${formatDb(after)} below the pre-typhoon level.` },
+            ? {
+                zh: `颱風後仍比颱風前高 ${formatDb(after)}。`,
+                en: `Still ${formatDb(after)} above the pre-typhoon level.`,
+              }
+            : {
+                zh: `颱風後仍比颱風前低 ${formatDb(after)}。`,
+                en: `Still ${formatDb(after)} below the pre-typhoon level.`,
+              },
     },
     {
       year: 2025,
@@ -163,28 +226,39 @@ function findings(parcel: Parcel): Finding[] {
       db: mid25.db,
       text:
         big && Math.sign(d25) === Math.sign(d) && Math.abs(d25) >= Math.abs(d) / 2
-          ? { zh: `去年同期也${d25 > 0 ? '升高' : '降低'} ${formatDb(d25)}，可能是季節變化，不一定是颱風。`, en: `Same period last year also moved ${formatDb(d25)}: possibly seasonal, not necessarily the typhoon.` }
-          : { zh: `去年同期變化 ${formatDb(d25)}。`, en: `Same period last year: ${formatDb(d25)}.` },
+          ? {
+              zh: `去年同期也${d25 > 0 ? '升高' : '降低'} ${formatDb(d25)}，可能是季節變化，不一定是颱風。`,
+              en: `Same period last year also moved ${formatDb(d25)}: possibly seasonal, not necessarily the typhoon.`,
+            }
+          : {
+              zh: `去年同期變化 ${formatDb(d25)}。`,
+              en: `Same period last year: ${formatDb(d25)}.`,
+            },
     },
   ];
   return notes;
 }
 
-export function CompareScreen({ selectedId, go, farmer, eventId }: ScreenProps) {
+export function CompareScreen({ selectedId, go, farmer, eventId, onChangeEvent }: ScreenProps) {
   const t = useT();
   const { lang } = useLang();
   const [mode, setMode] = useState<Mode>('side');
+  const [source, setSource] = useState<Source>('radar');
+  const drone = useJson<DronePhotos>(`${DRONE_DIR}postflight_demo.json`);
+  const matches = useJson<Record<string, DroneMatch>>(`${DRONE_DIR}compare_match.json`);
+  const preDemo = useJson<TaixiDemo>('/studio/preflight_demo.json');
+  const [zoomAt, setZoomAt] = useState(0);
   const [pol, setPol] = useState<Pol>('HH');
   const [graphOpen, setGraphOpen] = useState(false);
   const [activeNote, setActiveNote] = useState<number | null>(null);
   const event = EVENTS.find((e) => e.id === eventId);
-  // The comparison follows the damage map: pick a disaster (and a field) there first.
+  // The comparison needs a township (picked on 颱風前航拍) whose radar scenes are processed.
   if (!event?.hasImagery) {
     return (
       <div className="cmp-empty">
-        <h1 className="h2">{event ? t('這場災害還沒有雷達影像', 'No radar imagery for this disaster yet') : t('先在受災地圖選一場災害', 'Pick a disaster on the damage map first')}</h1>
-        <button className="btn btn-primary" onClick={() => go('map')}>
-          {t('到受災地圖 →', 'Go to the damage map →')}
+        <h1 className="h2">{event ? t('這場災害還沒有雷達影像', 'No radar imagery for this disaster yet') : t('先在颱風前航拍選擇鄉鎮', 'Pick a township in pre-typhoon flights first')}</h1>
+        <button className="btn btn-primary" onClick={event ? () => go('map') : onChangeEvent}>
+          {event ? t('到雷達初篩 →', 'Go to radar screening →') : t('到颱風前航拍 →', 'Go to pre-typhoon flights →')}
         </button>
       </div>
     );
@@ -194,6 +268,19 @@ export function CompareScreen({ selectedId, go, farmer, eventId }: ScreenProps) 
   const [pre, post] = NISAR_TAIXI.comparePair;
   const notes = findings(parcel);
   const passed = QA_TESTS.filter((q) => q.pass).length;
+  const match = matches && matches !== 'error' ? matches[parcel.id] : undefined;
+  const zoomCtl = (
+    <div className="zoom">
+      <button aria-label={t('放大', 'Zoom in')} disabled={zoomAt >= ZOOMS.length - 1} onClick={() => setZoomAt((z) => z + 1)}>
+        +
+      </button>
+      <button aria-label={t('縮小', 'Zoom out')} disabled={zoomAt <= 0} onClick={() => setZoomAt((z) => z - 1)}>
+        −
+      </button>
+    </div>
+  );
+  const photo = (drone && drone !== 'error' && match && drone.photos.find((p) => p.id === match.photo)) || null;
+  const loss = match && preDemo && preDemo !== 'error' ? lodgingLoss(parcel.areaHa * match.lodged, preDemo, parcel.id) : null;
 
   return (
     <>
@@ -204,78 +291,165 @@ export function CompareScreen({ selectedId, go, farmer, eventId }: ScreenProps) 
             {t('地圖', 'Map')}
           </button>
           <div style={{ flex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                flexWrap: 'wrap',
+              }}
+            >
               <h1 className="h2">
                 {t('田區', 'Field')} <span className="mono">{parcel.id}</span>
               </h1>
               <span className="seal neutral">{t('OBSERVED · 原因未知', 'OBSERVED · cause unknown')}</span>
             </div>
             <div className="cap">
-              {lang === 'zh' ? `雲林縣${parcel.town.zh}` : `${parcel.town.en}, Yunlin`} · {parcel.areaHa.toFixed(4)} {t('公頃', 'ha')} ·{' '}
-              {farmer ? cropName(farmer, lang) : t('作物未知', 'Crop unknown')}
+              {lang === 'zh' ? `雲林縣${parcel.town.zh}` : `${parcel.town.en}, Yunlin`} · {parcel.areaHa.toFixed(4)} {t('公頃', 'ha')} · {farmer ? cropName(farmer, lang) : t('作物未知', 'Crop unknown')}
             </div>
           </div>
-          <div className="seg" role="group" aria-label={t('極化', 'Polarization')}>
-            {(['HH', 'HV'] as const).map((p) => (
-              <button key={p} aria-pressed={pol === p} onClick={() => setPol(p)}>
-                {p}
-              </button>
-            ))}
-          </div>
-          <div className="seg" role="group" aria-label={t('比對模式', 'Compare mode')}>
+          {source === 'radar' && (
+            <>
+              <div className="seg" role="group" aria-label={t('極化', 'Polarization')}>
+                {(['HH', 'HV'] as const).map((p) => (
+                  <button key={p} aria-pressed={pol === p} onClick={() => setPol(p)}>
+                    {p}
+                  </button>
+                ))}
+              </div>
+              <div className="seg" role="group" aria-label={t('比對模式', 'Compare mode')}>
+                {(
+                  [
+                    ['side', t('並排', 'Side by side')],
+                    ['swipe', t('滑桿', 'Slider')],
+                  ] as const
+                ).map(([m, label]) => (
+                  <button key={m} aria-pressed={mode === m} onClick={() => setMode(m)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          <div className="seg" role="group" aria-label={t('影像', 'Imagery')}>
             {(
               [
-                ['side', t('並排', 'Side by side')],
-                ['swipe', t('滑桿', 'Slider')],
+                ['radar', t('雷達', 'Radar')],
+                ['drone', t('航拍', 'Drone')],
               ] as const
-            ).map(([m, label]) => (
-              <button key={m} aria-pressed={mode === m} onClick={() => setMode(m)}>
+            ).map(([k, label]) => (
+              <button key={k} aria-pressed={source === k} onClick={() => setSource(k)}>
                 {label}
               </button>
             ))}
           </div>
         </div>
 
-        <div className="viewer">
-          {mode === 'swipe' ? (
-            <SwipeViewer pol={pol} parcel={parcel} />
-          ) : (
-            [pre, post].map((s) => (
-              <div key={s.period} className={`frame ${isPre(s) ? 'pre' : 'post'}`}>
-                <span className="cap-tl">
-                  {isPre(s) ? 'PRE' : 'POST'} · NISAR L-BAND · {s.date}
-                </span>
-                <SceneView scene={s} pol={pol} parcel={parcel} label={sceneLabel(s, pol, parcel, lang)} />
-                <span className="ticks" />
-                <span className="cap-br">
-                  {pol} · {s.crid} {s.maturity === 'PROVISIONAL' ? t('暫定版', 'provisional') : t('驗證版', 'validated')}
-                </span>
+        {source === 'drone' ? (
+          <>
+            <div className="viewer">
+              {photo && match ? (
+                <>
+                  {(['photo', 'lodging'] as const).map((k) => (
+                    <div key={k} className="frame">
+                      <span className="cap-tl">{k === 'photo' ? t('原始照片', 'PHOTO') : t('倒伏辨識', 'LODGING')} · RGB</span>
+                      <svg viewBox={windowOf(match, ZOOMS[zoomAt])} preserveAspectRatio="xMidYMid slice" role="img" aria-label={k === 'photo' ? t('航拍照片', 'Drone photo') : t('倒伏辨識', 'Lodging')}>
+                        <g>
+                          <image href={`${DRONE_DIR}${photo.id}.jpg`} width="1" height="1" />
+                          {k === 'lodging' && <image href={`${DRONE_DIR}${photo.id}.png`} width="1" height="1" opacity="0.8" />}
+                          <polygon points={match.outline.map((q) => q.join(',')).join(' ')} fill="none" stroke="#7FA6FF" strokeWidth="2" strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
+                        </g>
+                      </svg>
+                      {k === 'lodging' && (
+                        <div className="legend drone-legend">
+                          {DRONE_LEGEND.map((c) => (
+                            <span key={c.color}>
+                              <i style={{ background: c.color }} />
+                              {t(c.label)}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <span className="cap-br">{photo.name}</span>
+                    </div>
+                  ))}
+                  {zoomCtl}
+                </>
+              ) : (
+                <p className="cap">{t('載入中…', 'Loading…')}</p>
+              )}
+            </div>
+            <div className="metrics">
+              <div className="metric">
+                <div className="eyebrow">{t('這塊田倒伏', 'Field lodged')}</div>
+                <div className="v">{match ? `${Math.round(match.lodged * 100)}%` : '—'}</div>
+                <div className="cap">EffiRLD {t('語意分割', 'segmentation')}</div>
               </div>
-            ))
-          )}
-        </div>
+              <div className="metric">
+                <div className="eyebrow">{t('倒伏面積', 'Lodged area')}</div>
+                <div className="v">{match ? `${(parcel.areaHa * match.lodged).toFixed(1)} ${t('公頃', 'ha')}` : '—'}</div>
+                <div className="cap">{t(`田區 ${parcel.areaHa.toFixed(1)} 公頃`, `Field ${parcel.areaHa.toFixed(1)} ha`)}</div>
+              </div>
+              <div className="metric">
+                <div className="eyebrow">{t('估計損失', 'Estimated loss')}</div>
+                <div className="v">{loss ? `NT$ ${Math.round(loss.ntd / 1e4).toLocaleString()} ${t('萬', '0k')}` : '—'}</div>
+                <div className="cap">
+                  {loss
+                    ? t(`抽穗後 ${loss.days} 天倒伏 · 減產 ${loss.cut}%`, `Lodged ${loss.days} days after heading · ${loss.cut}% yield loss`)
+                    : t('未抽穗不估', 'Not headed: no estimate')}
+                </div>
+              </div>
+              <div className="metric">
+                <div className="eyebrow">{t('航拍照片 · 模擬對應', 'Drone photo · simulated pairing')}</div>
+                <div className="v">{photo ? photo.name : '—'}</div>
+                <div className="cap">{t('中興大學資料集（CC BY 4.0）', 'NCHU dataset (CC BY 4.0)')}</div>
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="viewer">
+              {mode === 'swipe' ? (
+                <SwipeViewer pol={pol} parcel={parcel} />
+              ) : (
+                [pre, post].map((s) => (
+                  <div key={s.period} className={`frame ${isPre(s) ? 'pre' : 'post'}`}>
+                    <span className="cap-tl">
+                      {isPre(s) ? 'PRE' : 'POST'} · NISAR L-BAND · {s.date}
+                    </span>
+                    <SceneView scene={s} pol={pol} parcel={parcel} label={sceneLabel(s, pol, parcel, lang)} />
+                    <span className="ticks" />
+                    <span className="cap-br">
+                      {pol} · {s.crid} {s.maturity === 'PROVISIONAL' ? t('暫定版', 'provisional') : t('驗證版', 'validated')}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
 
-        <div className="metrics">
-          <div className="metric">
-            <div className="eyebrow">{t('VH 颱風前→後', 'VH pre → post')}</div>
-            <div className="v">{formatDb(parcel.preToPost)}</div>
-            <div className="cap">Sentinel-1 · 10/11 → 11/04</div>
-          </div>
-          <div className="metric">
-            <div className="eyebrow">{t('VH 颱風前→警報中', 'VH pre → warning')}</div>
-            <div className="v">{formatDb(parcel.preToWarning)}</div>
-            <div className="cap">10/11 → 10/23</div>
-          </div>
-          <div className="metric">
-            <div className="eyebrow">{t('與 2025 同期差', 'vs same period 2025')}</div>
-            <div className="v">{formatDb(parcel.vsLastYear)}</div>
-            <div className="cap">{t('11/04 對 2025-11-02', '11/04 vs 2025-11-02')}</div>
-          </div>
-          <div className="metric">
-            <div className="eyebrow">{t('判定', 'Verdict')}</div>
-            <div className="v">{t('原因未知', 'Unknown')}</div>
-          </div>
-        </div>
+            <div className="metrics">
+              <div className="metric">
+                <div className="eyebrow">{t('VH 颱風前→後', 'VH pre → post')}</div>
+                <div className="v">{formatDb(parcel.preToPost)}</div>
+                <div className="cap">Sentinel-1 · 10/11 → 11/04</div>
+              </div>
+              <div className="metric">
+                <div className="eyebrow">{t('VH 颱風前→警報中', 'VH pre → warning')}</div>
+                <div className="v">{formatDb(parcel.preToWarning)}</div>
+                <div className="cap">10/11 → 10/23</div>
+              </div>
+              <div className="metric">
+                <div className="eyebrow">{t('與 2025 同期差', 'vs same period 2025')}</div>
+                <div className="v">{formatDb(parcel.vsLastYear)}</div>
+                <div className="cap">{t('11/04 對 2025-11-02', '11/04 vs 2025-11-02')}</div>
+              </div>
+              <div className="metric">
+                <div className="eyebrow">{t('判定', 'Verdict')}</div>
+                <div className="v">{t('原因未知', 'Unknown')}</div>
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       <aside className="panel">
@@ -332,16 +506,13 @@ export function CompareScreen({ selectedId, go, farmer, eventId }: ScreenProps) 
               ))}
             </dl>
             <button className="link graph-open" onClick={() => setGraphOpen(true)}>
-              {t(
-                `${QA_TESTS.length} 項檢驗：${passed} 通過、${QA_TESTS.length - passed} 未通過 →`,
-                `${QA_TESTS.length} checks: ${passed} passed, ${QA_TESTS.length - passed} failed →`,
-              )}
+              {t(`${QA_TESTS.length} 項檢驗：${passed} 通過、${QA_TESTS.length - passed} 未通過 →`, `${QA_TESTS.length} checks: ${passed} passed, ${QA_TESTS.length - passed} failed →`)}
             </button>
           </section>
         </div>
         <div className="panel-foot">
           <button className="btn btn-primary btn-block" onClick={() => go('assist')}>
-            {t('用此田區試算補助 →', 'Estimate relief for this field →')}
+            {t('問補助助手 →', 'Ask the relief assistant →')}
           </button>
           <button className="btn btn-line btn-block" onClick={() => window.print()}>
             {t('匯出證據報告 PDF', 'Export evidence report (PDF)')}

@@ -23,7 +23,9 @@ const TIPS: Record<ScreenKey, Text> = {
     zh: '嗨！先選一場災害吧。',
     en: 'Hi! Pick a disaster to start.',
   },
-  map: { zh: '選地區和災害。', en: 'Pick a region and a disaster.' },
+  preflight: { zh: '颱風來之前，先拍已抽穗的田。', en: 'Before the storm, fly the headed fields.' },
+  postflight: { zh: '上傳航拍，馬上看倒伏。', en: 'Upload a photo to see lodging.' },
+  map: { zh: '點一塊田看看。', en: 'Tap a field to look closer.' },
   compare: { zh: '雷達有變化，不一定是受損。', en: "A radar change isn't always damage." },
   assist: { zh: '補助的事都可以問。', en: 'Ask us about relief.' },
 };
@@ -36,6 +38,7 @@ const MAP_PICKED_TIP: Text = { zh: '點一塊田看看。', en: 'Click a field.'
  */
 const ANCHORS: Partial<Record<ScreenKey, string>> = {
   map: '.screen-map .panel-foot',
+  postflight: '.screen-postflight .panel-foot',
   assist: '.screen-assist .suggest',
 };
 

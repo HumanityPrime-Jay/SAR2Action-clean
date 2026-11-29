@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { EVENTS, eventShort } from './data/events';
+import { EVENTS } from './data/events';
 import type { FarmerInfo } from './data/farmer';
 import { LangProvider, type Text, useLang, useT } from './i18n';
 import { PARCELS } from './data/champi';
@@ -7,6 +7,10 @@ import { AssistScreen } from './screens/AssistScreen';
 import { CompareScreen } from './screens/CompareScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { MapScreen } from './screens/MapScreen';
+import { PostflightScreen } from './screens/PostflightScreen';
+import { PreflightScreen } from './screens/PreflightScreen';
+import { ViewSwitch } from './screens/ViewSwitch';
+import type { AnswerView } from './screens/AuthorityAnswer';
 import type { ScreenKey, ScreenProps } from './screens/types';
 import { MascotProvider } from './mascot/Mascot';
 import { deleteMyField, fetchMyFields, saveMyField } from './api/me';
@@ -15,10 +19,17 @@ import { Earth, Icon, SvgDefs } from './ui/shared';
 
 const SCREENS: { key: ScreenKey; label: Text; drill?: boolean; Component: (p: ScreenProps) => React.ReactElement }[] = [
   { key: 'home', label: { zh: '首頁', en: 'Home' }, Component: HomeScreen },
-  { key: 'map', label: { zh: '受災地圖', en: 'Damage map' }, Component: MapScreen },
+  { key: 'preflight', label: { zh: '颱風前航拍', en: 'Pre-typhoon flights' }, Component: PreflightScreen },
+  { key: 'map', label: { zh: '雷達初篩', en: 'Radar screening' }, Component: MapScreen },
+  { key: 'postflight', label: { zh: '颱風後航拍', en: 'Post-typhoon flights' }, Component: PostflightScreen },
   { key: 'compare', label: { zh: '田區比對', en: 'Field compare' }, drill: true, Component: CompareScreen },
   { key: 'assist', label: { zh: '補助助手', en: 'Relief assistant' }, drill: true, Component: AssistScreen },
 ];
+
+/** A farmer sees only these: the home page, then the relief assistant (which asks for the county first). */
+const FARMER_SCREENS: ScreenKey[] = ['home', 'assist'];
+
+const EVENT_KEY = 'sar2action.event';
 
 function screenFromHash(): ScreenKey {
   const key = window.location.hash.replace('#', '');
@@ -41,9 +52,32 @@ function Shell() {
   const [farmer, setFarmer] = useState<FarmerInfo | null>(null);
   const [screen, setScreen] = useState<ScreenKey>(screenFromHash);
   const [selectedId, setSelectedId] = useState(PARCELS[0].id);
-  const [eventId, setEventId] = useState<string | null>(null);
-  const event = EVENTS.find((e) => e.id === eventId);
+  // the county/event choice is remembered in this browser, so the user picks it once
+  const [eventId, setEventIdState] = useState<string | null>(() => {
+    try {
+      const id = localStorage.getItem(EVENT_KEY);
+      return EVENTS.some((e) => e.id === id) ? id : null;
+    } catch {
+      return null;
+    }
+  });
+  const [picking, setPicking] = useState(false);
+  const setEventId = (id: string) => {
+    setEventIdState(id);
+    setPicking(false);
+    try {
+      localStorage.setItem(EVENT_KEY, id);
+    } catch {
+      // storage blocked: the choice still holds for this visit
+    }
+  };
   const me = useMe();
+  // Authority view by default; the top-bar switch (or a saved farmer card) shows the farmer view, where 我是農民 lives.
+  const [view, setView] = useState<AnswerView>(farmer ? 'farmer' : 'authority');
+  useEffect(() => {
+    if (farmer) setView('farmer');
+  }, [!!farmer]);
+  const shown = view === 'farmer' ? SCREENS.filter((s) => FARMER_SCREENS.includes(s.key)) : SCREENS;
   // Farmer cards a signed-in user saved, by event.
   const [saved, setSaved] = useState<Record<string, FarmerInfo>>({});
 
@@ -111,7 +145,7 @@ function Shell() {
           SAR2Action
         </a>
         <nav className="tabs" aria-label={t('主選單', 'Main menu')}>
-          {SCREENS.map((s) => (
+          {shown.map((s) => (
             <button key={s.key} className="tab" aria-current={screen === s.key ? 'page' : undefined} onClick={() => go(s.key)}>
               <Icon name={s.key} />
               {t(s.label)}
@@ -119,10 +153,14 @@ function Shell() {
           ))}
         </nav>
         <div className="spacer" />
-        <div className="event">
-          <span>EVENT</span>
-          <b>{event ? eventShort(event, lang) : t('尚未選擇', 'Not selected')}</b>
-        </div>
+        <ViewSwitch
+          view={view}
+          onView={(v) => {
+            setView(v);
+            // the authority screens are hidden from a farmer: land on the assistant
+            if (v === 'farmer' && !FARMER_SCREENS.includes(screen)) go('assist');
+          }}
+        />
         <div className="lang" role="group" aria-label={t('語言', 'Language')}>
           {(['zh', 'en'] as const).map((l) => (
             <button key={l} lang={l === 'zh' ? 'zh-Hant' : 'en'} aria-pressed={lang === l} onClick={() => setLang(l)}>
@@ -146,7 +184,22 @@ function Shell() {
               // Hidden screens stay mounted for the page transition but must not be reachable.
               {...(screen !== key ? { inert: '' } : {})}
             >
-              <Component selectedId={selectedId} onSelect={setSelectedId} go={go} eventId={eventId} onEvent={setEventId} farmer={farmer} onFarmer={pickFarmer} savedFarmers={saved} />
+              <Component
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                go={go}
+                eventId={eventId}
+                onEvent={setEventId}
+                picking={picking}
+                onChangeEvent={() => {
+                  setPicking(true);
+                  go(view === 'farmer' ? 'assist' : 'preflight');
+                }}
+                farmer={farmer}
+                onFarmer={pickFarmer}
+                savedFarmers={saved}
+                view={view}
+              />
             </section>
           ))}
         </main>

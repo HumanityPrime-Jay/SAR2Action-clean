@@ -1,16 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { type AuthorityReply, authorityChat } from '../api/authorityAgent';
-import { logAnswer, saveEstimate } from '../api/me';
-import { type TwAgroReliefCatalog, type TwAgroReliefEstimateResponse, estimateRelief, fetchReliefCatalog } from '../api/tw05';
-import { CASE, OFFICIAL_LOSS, type Parcel, bigNtd, parcelById } from '../data/champi';
+import { logAnswer } from '../api/me';
+import { type TwAgroReliefCatalog, fetchReliefCatalog } from '../api/tw05';
+import { CASE, OFFICIAL_LOSS, type Parcel, parcelById } from '../data/champi';
 import { type CropKey, type FarmerInfo, cropName } from '../data/farmer';
 import { SUGGESTED_QUESTIONS, formatDb } from '../demo/fields';
 import { useMascotCue } from '../mascot/Mascot';
-import { headGrid, spritePaths } from '../mascot/sprites';
 import { type Lang, type Text, useLang, useT } from '../i18n';
 import { useMe } from '../ui/Account';
 import { Earth, Icon } from '../ui/shared';
-import { type AnswerView, AuthorityAnswer } from './AuthorityAnswer';
+import { AuthorityAnswer } from './AuthorityAnswer';
+import { EventPicker } from './EventPicker';
+import { FarmerCard } from './FarmerCard';
 import type { ScreenProps } from './types';
 
 interface Message {
@@ -21,20 +22,6 @@ interface Message {
   error?: boolean;
   /** Authority-mode reply, shown in the farmer or authority view. */
   authority?: AuthorityReply;
-}
-
-/** Pixel head of the farmer or the association officer, cropped to the head. */
-const HEAD_BOX = { farmer: { box: '0 0 16 10', w: 22, h: 14 }, officer: { box: '3 1.5 10 9', w: 18, h: 16 } } as const;
-const HEADS = { farmer: spritePaths(headGrid('farmer')), officer: spritePaths(headGrid('officer')) };
-
-function ViewHead({ who }: { who: 'farmer' | 'officer' }) {
-  return (
-    <svg viewBox={HEAD_BOX[who].box} width={HEAD_BOX[who].w} height={HEAD_BOX[who].h} aria-hidden="true" shapeRendering="crispEdges">
-      {HEADS[who].map((p) => (
-        <path key={p.fill} fill={p.fill} d={p.d} />
-      ))}
-    </svg>
-  );
 }
 
 /** Render "[1]" style citation markers as superscripts. */
@@ -52,13 +39,12 @@ const CITATIONS: { title: Text; url?: string }[] = [
 ];
 
 function initialMessages(parcel: Parcel, lang: Lang): Message[] {
-  const yunlin = bigNtd(OFFICIAL_LOSS.yunlinNtd, lang);
   if (lang === 'en') {
     return [
       { role: 'user', text: `Was ${parcel.id} damaged by Typhoon Champi? Can I apply for relief?` },
       {
         role: 'bot',
-        text: `Radar shows ${formatDb(parcel.preToPost)} on ${parcel.id}, but 2025 looked similar, so it may not be the typhoon.[1]\n\nYunlin lost about NT$ ${yunlin} county-wide.[2] Relief depends on the announcement and a site inspection.[3]`,
+        text: `Radar shows ${formatDb(parcel.preToPost)} on ${parcel.id}, but 2025 looked similar, so it may not be the typhoon.[1]\n\nRelief depends on the announcement and a site inspection.[3]`,
       },
     ];
   }
@@ -66,14 +52,14 @@ function initialMessages(parcel: Parcel, lang: Lang): Message[] {
     { role: 'user', text: `${parcel.id} 這次薔琵颱風有受損嗎？可以申請補助嗎？` },
     {
       role: 'bot',
-      text: `${parcel.id} 颱風前後雷達變化 ${formatDb(parcel.preToPost)}，但去年同期也差不多，不一定是颱風造成的。[1]\n\n雲林縣農損約 ${yunlin} 元（全縣）。[2] 能不能申請救助，要看公告和現場勘查。[3]`,
+      text: `${parcel.id} 颱風前後雷達變化 ${formatDb(parcel.preToPost)}，但去年同期也差不多，不一定是颱風造成的。[1]\n\n能不能申請救助，要看公告和現場勘查。[3]`,
     },
   ];
 }
 
 /**
  * Relief-schedule item (附表二) for a registered crop. Crops that span several items (corn, vegetables,
- * other) have none: the user picks the item, since each has its own rate.
+ * other) have none.
  */
 const CROP_ITEM: Partial<Record<CropKey, string>> = {
   garlic: 'veg_6',
@@ -81,27 +67,43 @@ const CROP_ITEM: Partial<Record<CropKey, string>> = {
   sweet_potato: 'grains_3_peanut_sweetpotato',
   rice: 'unannounced_other_crop',
 };
-const UNKNOWN_ITEM = 'unknown_crop';
 
-/** Why the estimate shows no amount. */
-const BLOCKED: Record<string, Text> = {
-  BLOCKED_UNKNOWN_CROP: { zh: '選擇救助品項後才能試算。', en: 'Pick a relief item to see an estimate.' },
-  BLOCKED_UNANNOUNCED_OR_EXCLUDED_ITEM: {
-    zh: '這個品項不在本次雲林縣救助公告內，沒有現金救助。',
-    en: 'This item is not on this Yunlin relief announcement, so there is no cash relief.',
-  },
-  BLOCKED_UNVERIFIED_OR_BELOW_20_THRESHOLD: { zh: '損失率未確認或未達 20%。', en: 'Loss rate unconfirmed or below 20%.' },
-  BLOCKED_BELOW_MIN_AREA_001_HA: { zh: '面積不到 0.01 公頃，不予救助。', en: 'Under 0.01 ha, which is not eligible.' },
-  BLOCKED_INVALID_AREA: { zh: '面積無效。', en: 'Invalid area.' },
-};
+/** Announcement text without its money figures: the assistant does not quote amounts. */
+const withoutMoney = (s: string) => s.replace(/每公頃\s*[\d,]+\s*元[，,]?\s*/g, '').replace(/（）/g, '');
 
-export function AssistScreen({ selectedId, go, farmer, eventId }: ScreenProps) {
+
+export function AssistScreen({ selectedId, go, farmer, eventId, onEvent, picking, onChangeEvent, onFarmer, savedFarmers, view }: ScreenProps) {
+  const t = useT();
   const field = parcelById(selectedId);
   if (!field) return <p role="status">Taixi field not found</p>;
-  return <Assistant key={field.id} field={field} go={go} farmer={farmer} eventId={eventId} />;
+  // a farmer comes straight here from the home page, so the county is asked here
+  if (view === 'farmer' && (!eventId || picking))
+    return <EventPicker initialId={eventId} onPick={onEvent} action={t('進入補助助手 →', 'Open the relief assistant →')} />;
+  return (
+    <Assistant
+      key={field.id}
+      field={field}
+      go={go}
+      farmer={farmer}
+      eventId={eventId}
+      onFarmer={onFarmer}
+      savedFarmers={savedFarmers}
+      view={view}
+      onChangeEvent={onChangeEvent}
+    />
+  );
 }
 
-function Assistant({ field, go, farmer }: Pick<ScreenProps, 'go' | 'farmer' | 'eventId'> & { field: Parcel }) {
+function Assistant({
+  field,
+  go,
+  farmer,
+  eventId,
+  onFarmer,
+  savedFarmers,
+  view,
+  onChangeEvent,
+}: Pick<ScreenProps, 'go' | 'farmer' | 'eventId' | 'onFarmer' | 'savedFarmers' | 'view' | 'onChangeEvent'> & { field: Parcel }) {
   const t = useT();
   const { lang } = useLang();
   const [messages, setMessages] = useState<Message[]>(() => initialMessages(field, lang));
@@ -110,18 +112,11 @@ function Assistant({ field, go, farmer }: Pick<ScreenProps, 'go' | 'farmer' | 'e
   const cue = useMascotCue();
   const msgsRef = useRef<HTMLDivElement>(null);
   const inflight = useRef<AbortController | null>(null);
-  // Authority view by default; someone who said they are a farmer starts in the plain farmer view.
-  const [view, setView] = useState<AnswerView>(farmer ? 'farmer' : 'authority');
-  useEffect(() => setView(farmer ? 'farmer' : 'authority'), [!!farmer]);
 
-  // Relief estimate from the official schedule (附表二) and the Yunlin announcements.
+  // Relief items (附表二) and the Yunlin announcements: which item the crop falls under, and the deadline. No money figures here.
   const [catalog, setCatalog] = useState<TwAgroReliefCatalog | null>(null);
   const [catalogFailed, setCatalogFailed] = useState(false);
-  const [item, setItem] = useState((farmer && CROP_ITEM[farmer.crop]) ?? UNKNOWN_ITEM);
-  const [estimate, setEstimate] = useState<TwAgroReliefEstimateResponse | null>(null);
   const me = useMe();
-  const [kept, setKept] = useState<'saving' | 'saved' | 'failed' | null>(null);
-  useEffect(() => setItem((farmer && CROP_ITEM[farmer.crop]) ?? UNKNOWN_ITEM), [farmer]);
 
   useEffect(() => {
     let live = true;
@@ -133,19 +128,6 @@ function Assistant({ field, go, farmer }: Pick<ScreenProps, 'go' | 'farmer' | 'e
     };
   }, []);
 
-  useEffect(() => {
-    if (!catalog) return;
-    let live = true;
-    setEstimate(null);
-    setKept(null);
-    // The ceiling assumes the whole field is approved and the 20% loss gate is met; both are stated on screen.
-    estimateRelief({ crop_item_id: item, assumed_approved_area_ha: field.areaHa, assumed_loss_threshold: 'meets_20_percent' })
-      .then((r) => live && setEstimate(r))
-      .catch(() => live && setEstimate(null));
-    return () => {
-      live = false;
-    };
-  }, [catalog, item, field]);
 
   // A new field, crop or language starts a new conversation.
   useEffect(() => {
@@ -186,9 +168,8 @@ function Assistant({ field, go, farmer }: Pick<ScreenProps, 'go' | 'farmer' | 'e
     setMessages((m) => [...m.slice(0, -1), answer]);
   };
 
-  const rate = catalog?.items.find((i) => i.item_id === item)?.rate_twd_per_ha;
-  const amount = estimate?.calculation_allowed ? estimate.conditional_reference_amount_twd : null;
-  const deadlines = (catalog?.announcements ?? []).filter((a) => a.expired_as_of_reference_date).map((a) => a.application_end_iso);
+  // the farmer's crop, matched to its schedule item: is it on the announcement?
+  const cropItem = catalog?.items.find((i) => i.item_id === (farmer && CROP_ITEM[farmer.crop]));
 
   return (
     <>
@@ -196,31 +177,17 @@ function Assistant({ field, go, farmer }: Pick<ScreenProps, 'go' | 'farmer' | 'e
         <div className="chat-head" style={{ flexWrap: 'wrap', gap: 10 }}>
           <Earth size={34} />
           <h1 className="h3" style={{ margin: 0, flex: 1, minWidth: 160 }}>
-            {t('補助與損失估算助手', 'Relief and loss assistant')}
+            {t('補助助手', 'Relief assistant')}
           </h1>
           <span className="event" style={{ padding: '5px 9px' }}>
             <span>FIELD</span>
             <b>{field.id}</b>
           </span>
-          <div className="view-switch">
-            <span aria-hidden="true" onClick={() => setView('farmer')}>
-              {t('農民', 'Farmer')}
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={view === 'authority'}
-              aria-label={t('農政專業模式', 'Authority view')}
-              onClick={() => setView(view === 'authority' ? 'farmer' : 'authority')}
-            >
-              <span className="knob">
-                <ViewHead who={view === 'authority' ? 'officer' : 'farmer'} />
-              </span>
+          {view === 'farmer' && (
+            <button className="btn change-event" onClick={onChangeEvent}>
+              {t('更換鄉鎮', 'Change township')}
             </button>
-            <span aria-hidden="true" onClick={() => setView('authority')}>
-              {t('農政', 'Authority')}
-            </span>
-          </div>
+          )}
         </div>
 
         <div className="msgs" ref={msgsRef} aria-live="polite">
@@ -282,102 +249,46 @@ function Assistant({ field, go, farmer }: Pick<ScreenProps, 'go' | 'farmer' | 'e
 
       <aside className="panel">
         <div className="panel-head">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div className="eyebrow">Estimate</div>
-            <span className="stamp outline">{t('試算 · 非核定', 'ESTIMATE · NOT APPROVED')}</span>
-          </div>
-          <h2 className="h3">{t('救助參考試算', 'Relief estimate')}</h2>
+          <div className="eyebrow">Relief</div>
+          <h2 className="h3">{t('救助公告', 'Relief announcements')}</h2>
         </div>
 
-        {deadlines.length > 0 && (
-          <p className="deadline" role="note">
-            <b>{t('申請期限已過', 'Applications have closed')}</b>
-            {t(`公告受理至 ${deadlines.join('、')}。`, `The announcements took applications until ${deadlines.join(', ')}.`)}
+        {/* farmers say what they grow here; the answers use it, and the panel says whether the crop is on the announcement */}
+        {view === 'farmer' && eventId && <FarmerCard eventId={eventId} farmer={farmer} saved={savedFarmers} onFarmer={onFarmer} />}
+
+        {view === 'farmer' && farmer && cropItem && (
+          <p className={`crop-on${cropItem.announced_in_yunlin_11510 ? ' yes' : ''}`} role="note">
+            <b>
+              {cropName(farmer, lang)}
+              {cropItem.announced_in_yunlin_11510 ? t('：有列入公告', ': on the announcement') : t('：未列入本次公告', ': not on this announcement')}
+            </b>
+            {cropItem.display_name}
           </p>
         )}
 
-        <div className="receipt">
-          <div className="line">
-            <span>{t('田區', 'Field')}</span>
-            <span>
-              {field.id} {t(field.town)}
-            </span>
-          </div>
-          {farmer?.cadastral && (
-            <div className="line">
-              <span>{t('土地地籍', 'Land parcel no.')}</span>
-              <span>{farmer.cadastral}</span>
-            </div>
-          )}
-          <div className="line">
-            <span>{t('作物', 'Crop')}</span>
-            <span>{farmer ? `${cropName(farmer, lang)}${t('（農民登記）', ' (farmer)')}` : t('待驗證', 'Unverified')}</span>
-          </div>
-          <div className="line">
-            <span>{t('田區面積', 'Field area')}</span>
-            <span>{field.areaHa.toFixed(4)} ha</span>
-          </div>
-          <label className="item-pick">
-            <span>{t('救助品項（附表二）', 'Relief item (Schedule 2)')}</span>
-            <select value={item} onChange={(e) => setItem(e.target.value)} disabled={!catalog}>
-              {catalog ? (
-                catalog.items.map((i) => (
-                  <option key={i.item_id} value={i.item_id}>
-                    {i.display_name}
-                  </option>
-                ))
-              ) : (
-                <option value={item}>{catalogFailed ? t('試算服務連不上', 'Estimate service unavailable') : t('載入中…', 'Loading…')}</option>
-              )}
-            </select>
-          </label>
-          <div className="line">
-            <span>{t('救助單價', 'Rate')}</span>
-            <span>{rate ? `${rate.toLocaleString()} /ha` : '—'}</span>
-          </div>
-          <hr />
-          <div className="total">
-            <span className="cap">{t('試算上限', 'Estimated ceiling')}</span>
-            <b>{amount != null ? `NT$ ${amount.toLocaleString()}` : '—'}</b>
-          </div>
-          {amount != null ? (
-            <p className="cap">{t('假設整塊田核定、損失率達 20%。', 'Assumes the whole field is approved and the loss rate reaches 20%.')}</p>
-          ) : (
-            estimate && <p className="cap">{t(BLOCKED[estimate.result_status] ?? { zh: estimate.result_label, en: estimate.result_label })}</p>
-          )}
-          {me && estimate && (
-            <div className="keep">
-              <button
-                disabled={kept === 'saving' || kept === 'saved'}
-                onClick={() => {
-                  setKept('saving');
-                  saveEstimate({ field_id: field.id, crop_item_id: item, area_ha: field.areaHa, loss_threshold: 'meets_20_percent' })
-                    .then(() => setKept('saved'))
-                    .catch(() => setKept('failed'));
-                }}
-              >
-                {kept === 'saved' ? t('已存下', 'Saved') : t('存下這次試算', 'Save this estimate')}
-              </button>
-              {kept === 'failed' && (
-                <span className="cap" role="alert">
-                  {t('存檔失敗，請再試一次。', "Couldn't save. Please try again.")}
-                </span>
-              )}
-            </div>
-          )}
-          <div className="line">
-            <span>{t('救助資格', 'Eligibility')}</span>
-            <span>{t('待主管機關認定', 'Decided by the authority')}</span>
-          </div>
-          <div className="official">
-            <span className="eyebrow">
-              {t('官方災損 · 農業部', 'OFFICIAL LOSS · MOA')} {OFFICIAL_LOSS.date}
-            </span>
-            <span>
-              {t('雲林縣', 'Yunlin')} <b>NT$ {bigNtd(OFFICIAL_LOSS.yunlinNtd, lang)}</b> · {t('全國', 'Taiwan')} NT$ {bigNtd(OFFICIAL_LOSS.taiwanNtd, lang)}
-            </span>
-          </div>
+        <div className="eyebrow" style={{ padding: '14px 20px 4px' }}>
+          {t('目前的救助公告', 'Current relief announcements')}
         </div>
+        {catalogFailed && (
+          <p className="cap" role="status" style={{ padding: '0 20px' }}>
+            {t('公告資料連不上', 'Announcements unavailable')}
+          </p>
+        )}
+        {(catalog?.announcements ?? []).map((a) => (
+          <div key={a.doc_id} className="notice">
+            <span className={`notice-state${a.expired_as_of_reference_date ? '' : ' open'}`}>{a.expired_as_of_reference_date ? t('已截止', 'Closed') : t('受理中', 'Open')}</span>
+            {a.disaster_event && <b>{a.disaster_event}</b>}
+            <span className="mono">
+              {t('受理', 'Applications')} {a.application_start_iso ?? ''} – {a.application_end_iso}
+            </span>
+            {a.applicable_items_text && <span>{withoutMoney(a.applicable_items_text)}</span>}
+            {a.official_url && (
+              <a className="link" href={a.official_url} target="_blank" rel="noreferrer">
+                {t('公告原文', 'Original notice')}
+              </a>
+            )}
+          </div>
+        ))}
 
         <div className="eyebrow" style={{ padding: '8px 20px 4px' }}>
           {t('References 引用來源', 'References')}

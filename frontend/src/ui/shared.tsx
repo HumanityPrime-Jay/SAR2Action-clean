@@ -41,10 +41,12 @@ export function Earth({ size }: { size: number }) {
   );
 }
 
-type IconName = 'home' | 'map' | 'compare' | 'assist' | 'search' | 'download' | 'back' | 'send';
+type IconName = 'home' | 'preflight' | 'postflight' | 'map' | 'compare' | 'assist' | 'search' | 'download' | 'back' | 'send';
 
 const ICON_PATHS: Record<IconName, React.ReactNode> = {
   home: <path d="M3.5 10.8 12 3.8l8.6 7v9.2h-5.6v-6h-6v6H3.5z" />,
+  preflight: <path d="M9 10h6v4H9zM9 11.5H5.5V8.5M15 11.5h3.5V8.5M2.5 8.5h6M15.5 8.5h6M10.5 14 9 17M13.5 14l1.5 3" />,
+  postflight: <path d="M4 8h3l1.5-2h7L17 8h3v11H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z" />,
   map: (
     <>
       <path d="M9 4.2 3.2 6.1v13.8L9 18l6 2 5.8-1.9V4.3L15 6.1z" />
